@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Compare repos.conf with GitHub: list public, non-archived repos in the
+# manifest's orgs that are missing from it, and manifest entries that are
+# archived, private or gone. Needs gh. Read-only.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+command -v gh >/dev/null 2>&1 || die "gh is required"
+
+orgs="$(manifest_entries | awk '{ split($1, a, "/"); print a[1] }' | sort -u)"
+remote="$(for o in $orgs; do
+  gh repo list "$o" --limit 1000 --no-archived --visibility public --json nameWithOwner,defaultBranchRef \
+    --jq '.[] | "\(.nameWithOwner) \(.defaultBranchRef.name)"'
+done | sort)"
+local_list="$(manifest_entries | awk '{ print $1, $2 }' | sort)"
+
+missing="$(comm -23 <(echo "$remote" | awk '{print $1}') <(echo "$local_list" | awk '{print $1}'))"
+stale="$(comm -13 <(echo "$remote" | awk '{print $1}') <(echo "$local_list" | awk '{print $1}'))"
+branch_diff="$(join <(echo "$remote") <(echo "$local_list") | awk '$2 != $3 { print $1": manifest says "$3", GitHub says "$2 }')"
+
+echo "Not in manifest (public, active):"; echo "${missing:-none}" | sed 's/^/  /'
+echo "In manifest but archived, private or gone:"; echo "${stale:-none}" | sed 's/^/  /'
+echo "Default branch mismatches:"; echo "${branch_diff:-none}" | sed 's/^/  /'

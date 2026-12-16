@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Run a command in each selected repo.
+#
+# Usage: bin/each [-t tag]... [-x tag]... [-j jobs] [-q] [repo...] -- <command> [args...]
+#
+#   bin/each -t elixir -- mix format --check-formatted
+#   bin/each -t guardian -j 4 -- mix test
+#   bin/each -- git log -1 --oneline
+#   bin/each -t lib -- sh -c 'grep -q "{:jason" mix.exs && echo uses jason'
+#
+# -j N  run N repos in parallel (output is buffered per repo)
+# -q    print output only for repos where the command fails
+# Exits non-zero if the command failed in any repo, and lists those repos.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+
+jobs=1 quiet=0 args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -j) jobs="$2"; shift 2 ;;
+    -q) quiet=1; shift ;;
+    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --) args+=("$@"); break ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+parse_filter_args ${args[@]+"${args[@]}"}
+[ ${#UNKNOWN_ARGS[@]} -eq 0 ] || die "unknown option: ${UNKNOWN_ARGS[*]} (did you forget '--' before the command?)"
+[ ${#REST_ARGS[@]} -gt 0 ] || die "no command given; usage: bin/each [filters] -- <command>"
+
+entries="$(selected_entries)"
+[ -n "$entries" ] || die "no repos selected"
+
+out_dir="$(mktemp -d "${TMPDIR:-/tmp}/supervizor-each.XXXXXX")"
+trap 'rm -rf "$out_dir"' EXIT
+
+run_one() {
+  local slug="$1" dir="$REPOS_DIR/$1" log="$out_dir/$(echo "$1" | tr / _)"
+  if [ ! -e "$dir/.git" ]; then
+    echo "not synced (run bin/sync $slug)" >"$log.out"
+    echo skip >"$log.rc"
+    return
+  fi
+  (cd "$dir" && "${REST_ARGS[@]}") >"$log.out" 2>&1 </dev/null
+  echo $? >"$log.rc"
+}
+
+print_one() {
+  local slug="$1" log="$out_dir/$(echo "$1" | tr / _)" rc
+  rc="$(cat "$log.rc")"
+  if [ "$quiet" -eq 1 ] && [ "$rc" = 0 ]; then return; fi
+  case "$rc" in
+    0) echo "==> $slug" ;;
+    skip) echo "==> $slug (skipped)" ;;
+    *) echo "==> $slug (exit $rc)" ;;
+  esac
+  cat "$log.out"
+}
+
+slugs="$(echo "$entries" | awk '{ print $1 }')"
+running=0
+for slug in $slugs; do
+  if [ "$jobs" -le 1 ]; then
+    run_one "$slug"; print_one "$slug"
+  else
+    run_one "$slug" &
+    running=$((running + 1))
+    if [ "$running" -ge "$jobs" ]; then wait; running=0; fi
+  fi
+done
+if [ "$jobs" -gt 1 ]; then
+  wait
+  for slug in $slugs; do print_one "$slug"; done
+fi
+
+failed="" skipped="" total=0
+for slug in $slugs; do
+  total=$((total + 1))
+  rc="$(cat "$out_dir/$(echo "$slug" | tr / _).rc")"
+  case "$rc" in 0) ;; skip) skipped="$skipped $slug" ;; *) failed="$failed $slug" ;; esac
+done
+echo
+echo "$total repos, $(echo $failed | wc -w | tr -d ' ') failed, $(echo $skipped | wc -w | tr -d ' ') skipped"
+[ -z "$skipped" ] || echo "skipped:$skipped"
+[ -z "$failed" ] || { echo "failed:$failed"; exit 1; }

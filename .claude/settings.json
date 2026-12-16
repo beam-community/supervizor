@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bin/sync:*)",
+      "Bash(bin/status:*)",
+      "Bash(bin/discover:*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"$(ls -A \"$CLAUDE_PROJECT_DIR/repos\" 2>/dev/null)\" ] || echo 'supervizor: repos/ is empty in this checkout. Run bin/sync (all repos) or bin/sync <name>... before working on repo code.'"
+          }
+        ]
+      }
+    ]
+  }
+}

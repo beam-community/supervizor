@@ -1,0 +1,3 @@
+# ripgrep (and Claude Code search) honors .gitignore, which hides repos/.
+# .ignore takes precedence and re-includes it; each repo's own .gitignore still applies.
+!/repos/

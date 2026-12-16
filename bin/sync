@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Clone or update repos into repos/<org>/<name>.
+#
+# Usage: bin/sync [-t tag]... [-x tag]... [-j jobs] [--no-fetch] [repo...]
+#
+# Each repo has one bare clone in the shared cache ($SUPERVIZOR_CACHE, default
+# ~/.cache/supervizor) and a git worktree per supervizor checkout, so parallel
+# sessions never share a working tree. New worktrees start detached at
+# origin/<default-branch>; create a branch before committing. Worktrees that are
+# on a branch or have local changes are never touched.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+
+jobs=8
+args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -j) jobs="$2"; shift 2 ;;
+    --no-fetch) export SUPERVIZOR_NO_FETCH=1; shift ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+parse_filter_args ${args[@]+"${args[@]}"}
+[ ${#UNKNOWN_ARGS[@]} -eq 0 ] || die "unknown option: ${UNKNOWN_ARGS[*]}"
+
+mkdir -p "$REPOS_DIR" "$CACHE_DIR"
+entries="$(selected_entries)"
+[ -n "$entries" ] || die "no repos selected"
+
+echo "$entries" | awk '{ print $1, $2 }' \
+  | xargs -n 2 -P "$jobs" "$SUPERVIZOR_ROOT/lib/sync-one.sh" 2>&1 \
+  | sort
+status=$?  # pipefail: non-zero if xargs saw a failed repo
+
+# Flag worktrees for repos no longer in the manifest (never deleted automatically).
+if [ -z "$FILTER_NAMES$FILTER_TAGS$FILTER_EXCLUDE" ]; then
+  for d in "$REPOS_DIR"/*/*; do
+    [ -e "$d/.git" ] || continue
+    slug="${d#$REPOS_DIR/}"
+    manifest_entries | awk -v s="$slug" '$1 == s { f=1 } END { exit !f }' \
+      || warn "$slug is not in the manifest; remove with: git -C '$d' worktree remove '$d'"
+  done
+fi
+
+[ "$status" -eq 0 ] || { echo "some repos failed to sync" >&2; exit 1; }

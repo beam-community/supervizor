@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Show the state of each synced repo: branch, local changes, ahead/behind origin.
+#
+# Usage: bin/status [-t tag]... [-x tag]... [-a] [--prs] [repo...]
+#
+# By default only repos that need attention are listed (on a branch, dirty,
+# behind, or not synced). -a lists every repo. --prs adds open PRs for the
+# current branch (needs gh; one API call per repo on a branch).
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+
+all=0 prs=0 args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -a|--all) all=1; shift ;;
+    --prs) prs=1; shift ;;
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+parse_filter_args ${args[@]+"${args[@]}"}
+[ ${#UNKNOWN_ARGS[@]} -eq 0 ] || die "unknown option: ${UNKNOWN_ARGS[*]}"
+
+entries="$(selected_entries)"
+[ -n "$entries" ] || die "no repos selected"
+
+printf '%-45s %-28s %-8s %s\n' REPO HEAD CHANGES "VS DEFAULT"
+shown=0 total=0
+while read -r slug branch tags; do
+  total=$((total + 1))
+  dir="$REPOS_DIR/$slug"
+  if [ ! -e "$dir/.git" ]; then
+    printf '%-45s %s\n' "$slug" "not synced"; shown=$((shown + 1)); continue
+  fi
+  head="$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null || echo "(detached)")"
+  dirty="$(git -C "$dir" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+  counts="$(git -C "$dir" rev-list --left-right --count "origin/$branch...HEAD" 2>/dev/null || echo "? ?")"
+  behind="${counts%%[[:space:]]*}" ahead="${counts##*[[:space:]]}"
+  vs="up to date"
+  if [ "$ahead" != 0 ] || [ "$behind" != 0 ]; then vs="+$ahead -$behind vs origin/$branch"; fi
+  changes="clean"; [ "$dirty" = 0 ] || changes="$dirty files"
+  pr=""
+  if [ "$prs" -eq 1 ] && [ "$head" != "(detached)" ] && command -v gh >/dev/null 2>&1; then
+    pr="$(gh pr list -R "$slug" --head "$head" --state open --json number,url --jq '.[0] | select(.) | "PR #\(.number)"' 2>/dev/null)"
+  fi
+  if [ "$all" -eq 1 ] || [ "$head" != "(detached)" ] || [ "$dirty" != 0 ] || [ "$behind" != 0 ] || [ "$ahead" != 0 ]; then
+    printf '%-45s %-28s %-8s %s %s\n' "$slug" "$head" "$changes" "$vs" "$pr"
+    shown=$((shown + 1))
+  fi
+done <<<"$entries"
+[ "$all" -eq 1 ] || echo "($((total - shown)) of $total repos are clean and detached at their default branch; -a to list all)"
