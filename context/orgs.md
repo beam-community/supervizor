@@ -3,7 +3,7 @@
 | Org | Repos | Default branch | On common-config | Notes |
 |-----|-------|----------------|------------------|-------|
 | `beam-community` | Libraries, GitHub Actions, sites | `main` | Most Elixir libs (tag `common-config`) | Home org; owns `common-config` and `actions-sync` |
-| `ueberauth` | Ueberauth, its strategies, `oauth2`, Guardian and its extensions | `master` (except `ueberauth/ueberauth`: `main`) | No | |
+| `ueberauth` | Ueberauth, `oauth2`, Guardian and its extensions | `master` (except `ueberauth/ueberauth`: `main`) | No | |
 | `slime-lang` | Slime, `phoenix_slime`, site, Vim syntax | `master` | No | |
 
 Source of truth for per-repo branch and tags: `repos.conf`. Run `bin/discover` to check it
